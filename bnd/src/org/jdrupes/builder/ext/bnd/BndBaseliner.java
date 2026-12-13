@@ -30,6 +30,8 @@ import com.google.common.flogger.FluentLogger;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
@@ -39,6 +41,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import org.eclipse.aether.repository.RemoteRepository;
 import org.jdrupes.builder.api.BuildException;
 import static org.jdrupes.builder.api.CoreProperties.*;
 import org.jdrupes.builder.api.Generator;
@@ -78,6 +81,7 @@ import org.jdrupes.builder.mvnrepo.PomFileGenerator;
 public class BndBaseliner extends AbstractBndGenerator {
 
     private static final FluentLogger logger = FluentLogger.forEnclosingClass();
+    private final List<RemoteRepository> addedRepos = new ArrayList<>();
     private boolean ignoreMismatched;
 
     /// Initializes a new bnd baseliner.
@@ -86,6 +90,19 @@ public class BndBaseliner extends AbstractBndGenerator {
     ///
     public BndBaseliner(Project project) {
         super(project);
+    }
+
+    /// Add repositories to be used for looking up the previous version.
+    ///
+    /// @param repositories the repositories
+    /// @return the mvn repo lookup
+    ///
+    public BndBaseliner addRepositories(RemoteRepository... repositories) {
+        for (var repo : Objects.requireNonNull(repositories)) {
+            Objects.requireNonNull(repo);
+        }
+        addedRepos.addAll(Arrays.asList(repositories));
+        return this;
     }
 
     /// Add the instruction specified by key and value.
@@ -143,8 +160,8 @@ public class BndBaseliner extends AbstractBndGenerator {
         }
         if (!requested.isFor(BndBaselineEvaluationType)) {
             @SuppressWarnings("unchecked")
-            var result = (Collection<T>)
-                resources(of(BndBaselineEvaluationType)).toList();
+            var result = (Collection<
+                    T>) resources(of(BndBaselineEvaluationType)).toList();
             return result;
         }
 
@@ -179,8 +196,10 @@ public class BndBaseliner extends AbstractBndGenerator {
             version);
 
         // Retrieve previous, relying on version boundaries for selection
-        var repoAccess = new MvnRepoLookup().probe().resolve(
-            String.format("%s:%s:[0,%s)", groupId, artifactId, version));
+        var repoAccess = new MvnRepoLookup()
+            .addRepositories(addedRepos.toArray(new RemoteRepository[0]))
+            .probe().resolve(
+                String.format("%s:%s:[0,%s)", groupId, artifactId, version));
         var baselineJar = repoAccess.resources(
             of(MvnRepoLibraryJarFileType)).findFirst();
         if (baselineJar.isEmpty()) {

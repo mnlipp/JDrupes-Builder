@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
+## bnd [1.1.0] - 2026-12-13
+
+### Added
+
+  * Allow specifying repositories to be used for looking up the previous
+    version in the bnd baseliner
+    ([4d41c7f](https://github.com/mnlipp/JDrupes-Builder/commit/4d41c7f))
+
 ## jdbld [1.1.4] - 2026-11-27
 
 ### Added
