@@ -19,12 +19,14 @@
 package org.jdrupes.builder.ext.pmd;
 
 import com.google.common.flogger.FluentLogger;
+import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 import net.sourceforge.pmd.PMDConfiguration;
 import net.sourceforge.pmd.PmdAnalysis;
 import net.sourceforge.pmd.lang.rule.RuleSetLoadException;
@@ -35,6 +37,7 @@ import org.jdrupes.builder.api.ConfigurationException;
 import org.jdrupes.builder.api.FileResource;
 import org.jdrupes.builder.api.FileTree;
 import org.jdrupes.builder.api.Generator;
+import static org.jdrupes.builder.api.Intent.*;
 import org.jdrupes.builder.api.Project;
 import org.jdrupes.builder.api.Resource;
 import org.jdrupes.builder.api.ResourceRequest;
@@ -43,6 +46,7 @@ import org.jdrupes.builder.api.Resources;
 import org.jdrupes.builder.core.AbstractGenerator;
 import static org.jdrupes.builder.ext.pmd.PmdTypes.*;
 import org.jdrupes.builder.java.JavaSourceFile;
+import static org.jdrupes.builder.java.JavaTypes.*;
 
 /// A [Generator] that runs PMD on the project's Java sources.
 ///
@@ -146,12 +150,22 @@ public class PmdChecker extends AbstractGenerator {
         logger.atInfo().log("Running PMD on %s with ruleset %s",
             project().name(), effectiveConfig);
 
-        List<Path> files = sourceFiles();
-        int checkedCount = 0;
-
         PMDConfiguration config = new PMDConfiguration();
         config.setIgnoreIncrementalAnalysis(true);
         config.addRelativizeRoot(project().directory());
+
+        // Add the project's dependencies to the auxiliary classpath so
+        // that PMD can resolve types from them. This is needed for rules
+        // that inspect type hierarchies, such as
+        // AvoidUncheckedExceptionsInSignatures.
+        var classpath = project().providers(Consume, Reveal, Expose)
+            .without(this)
+            .resources(of(CodeContributionType))
+            .map(cc -> cc.toPath().toString())
+            .collect(Collectors.joining(File.pathSeparator));
+        if (!classpath.isEmpty()) {
+            config.setAuxClasspath(classpath);
+        }
 
         try (PmdAnalysis analysis = PmdAnalysis.create(config)) {
             try {
@@ -165,7 +179,8 @@ public class PmdChecker extends AbstractGenerator {
                         effectiveConfig);
             }
 
-            for (Path file : files) {
+            int checkedCount = 0;
+            for (Path file : sourceFiles()) {
                 analysis.files().addFile(file);
                 checkedCount++;
             }
