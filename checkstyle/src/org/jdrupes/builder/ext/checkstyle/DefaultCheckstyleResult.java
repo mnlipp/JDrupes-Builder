@@ -18,6 +18,7 @@
 
 package org.jdrupes.builder.ext.checkstyle;
 
+import java.util.Objects;
 import org.jdrupes.builder.api.FaultAware;
 import org.jdrupes.builder.api.Project;
 import org.jdrupes.builder.api.ResourceProvider;
@@ -38,7 +39,8 @@ public class DefaultCheckstyleResult extends ResourceObject
     /// Initializes a new default checkstyle result.
     ///
     /// @param project the project
-    /// @param provider the provider
+    /// @param provider the provider of the checkstyle result, used to
+    /// check for equality
     /// @param checked the number of checked files
     /// @param errors the number of style violations with error severity
     /// @param warnings the number of style violations with warning severity
@@ -89,9 +91,33 @@ public class DefaultCheckstyleResult extends ResourceObject
     }
 
     @Override
+    public int hashCode() {
+        final int prime = 31;
+        int result = super.hashCode();
+        result = prime * result + Objects.hash(project, provider);
+        return result;
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+        if (this == obj) {
+            return true;
+        }
+        if (!super.equals(obj)) {
+            return false;
+        }
+        if (!(obj instanceof DefaultCheckstyleResult)) {
+            return false;
+        }
+        DefaultCheckstyleResult other = (DefaultCheckstyleResult) obj;
+        return Objects.equals(project, other.project)
+            && Objects.equals(provider, other.provider);
+    }
+
+    @Override
     public String toString() {
         return CheckstyleResult.class.getSimpleName() + " from "
-            + provider + ": " + checked + " checked, " + errors + " errors, "
-            + warnings + " warnings";
+            + project.name() + ": " + checked + " checked, " + errors
+            + " errors, " + warnings + " warnings";
     }
 }
