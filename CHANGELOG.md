@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
+## Unreleased
+
+## checkstyle [0.1.1] - 2026-12-18
+
+### Fixed
+
+  * Check the project and provider when comparing checkstyle and PMD
+    results for equality
+    ([965aa9f](https://github.com/mnlipp/JDrupes-Builder/commit/965aa9f))
+
+## pmd [0.2.1] - 2026-12-18
+
+### Fixed
+
+  * Check the project and provider when comparing checkstyle and PMD
+    results for equality
+    ([965aa9f](https://github.com/mnlipp/JDrupes-Builder/commit/965aa9f))
+
 ## bnd [1.1.0] - 2026-12-13
 
 ### Added
