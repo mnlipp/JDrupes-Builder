@@ -22,6 +22,7 @@ layout: jdbld
   * [Javadoc](javadoc/org/jdrupes/builder/java/Javadoc.html)
   * [JavadocJarBuilder](javadoc/org/jdrupes/builder/mvnrepo/JavadocJarBuilder.html)
   * [JavaExecutor](javadoc/org/jdrupes/builder/java/JavaExecutor.html)
+  * [JUnitRemoteRunner](javadoc/org/jdrupes/builder/junit/JUnitRemoteRunner.html)
   * [JUnitTestRunner](javadoc/org/jdrupes/builder/junit/JUnitTestRunner.html)
   * [LibraryBuilder](javadoc/org/jdrupes/builder/java/LibraryBuilder.html)
   * [MvnRepoLookup](javadoc/org/jdrupes/builder/mvnrepo/MvnRepoLookup.html)

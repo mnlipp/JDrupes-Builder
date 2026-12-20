@@ -1,0 +1,120 @@
+import java.io.IOException;
+import java.io.PrintWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import org.junit.platform.engine.TestExecutionResult;
+import org.junit.platform.engine.discovery.DiscoverySelectors;
+import org.junit.platform.engine.support.descriptor.ClassSource;
+import org.junit.platform.launcher.TestExecutionListener;
+import org.junit.platform.launcher.TestIdentifier;
+import org.junit.platform.launcher.core.LauncherDiscoveryRequestBuilder;
+import org.junit.platform.launcher.core.LauncherFactory;
+import org.junit.platform.launcher.listeners.SummaryGeneratingListener;
+
+/// Runs JUnit tests in a separate JVM and writes a summary of the
+/// results to a file. It is invoked by [JUnitRemoteRunner] using the
+/// single file source launcher of the java command. The class path must
+/// contain the JUnit platform launcher and the test classes, but it
+/// must not contain the classes of the builder itself, so that the
+/// builder's bundled libraries do not shadow the versions declared by
+/// the project under test.
+///
+/// The results file has the following format:
+///
+/// ```
+/// started <number of started tests>
+/// failed <number of failed tests>
+/// containers-failed <number of failed test classes>
+/// test <display name of a test class>
+/// ...
+/// ```
+public class RemoteRunnerMain {
+
+    public static void main(String[] args) {
+        if (args.length < 3) {
+            System.err.println("Usage: RemoteRunnerMain <resultsFile>"
+                + " <projectName> <classpathRoot>...");
+            System.exit(2);
+            return;
+        }
+        try {
+            var resultsFile = Path.of(args[0]);
+            var projectName = args[1];
+            var roots = new ArrayList<Path>();
+            for (int i = 2; i < args.length; i++) {
+                roots.add(Path.of(args[i]));
+            }
+            System.out.println("Running tests in " + projectName);
+            var request = LauncherDiscoveryRequestBuilder.request()
+                .selectors(DiscoverySelectors
+                    .selectClasspathRoots(Set.copyOf(roots)))
+                .build();
+            var summaryListener = new SummaryGeneratingListener();
+            var nameListener = new TestNameListener();
+            var failureListener = new FailurePrinter();
+            var launcher = LauncherFactory.create();
+            launcher.registerTestExecutionListeners(summaryListener,
+                nameListener, failureListener);
+            launcher.execute(request);
+            var summary = summaryListener.getSummary();
+            var failed = summary.getTestsFailedCount() > 0
+                || summary.getContainersFailedCount() > 0;
+            writeResults(resultsFile, summary.getTestsStartedCount(),
+                summary.getTestsFailedCount(),
+                summary.getContainersFailedCount(), nameListener.testNames());
+            System.exit(failed ? 1 : 0);
+        } catch (Exception e) {
+            e.printStackTrace();
+            System.exit(2);
+        }
+    }
+
+    private static void writeResults(Path resultsFile, long started,
+            long failed, long containersFailed, List<String> names)
+            throws IOException {
+        try (var writer = new PrintWriter(resultsFile.toFile(),
+                StandardCharsets.UTF_8)) {
+            writer.println("started " + started);
+            writer.println("failed " + failed);
+            writer.println("containers-failed " + containersFailed);
+            for (var name : names) {
+                writer.println("test " + name.replaceAll("[\\r\\n\\t]+", " "));
+            }
+        }
+    }
+
+    /// Prints the stack traces of failed test executions.
+    static final class FailurePrinter implements TestExecutionListener {
+
+        @Override
+        public void executionFinished(TestIdentifier testIdentifier,
+                TestExecutionResult result) {
+            if (result.getStatus() == TestExecutionResult.Status.SUCCESSFUL) {
+                return;
+            }
+            System.err.println("Failed: " + testIdentifier.getDisplayName());
+            result.getThrowable().ifPresent(Throwable::printStackTrace);
+        }
+    }
+
+    /// Records the display names of the test classes.
+    static final class TestNameListener implements TestExecutionListener {
+
+        private final List<String> names = new ArrayList<>();
+
+        List<String> testNames() {
+            return names;
+        }
+
+        @Override
+        public void executionStarted(TestIdentifier testIdentifier) {
+            if (testIdentifier.getSource().isPresent()
+                && testIdentifier.getSource().get() instanceof ClassSource) {
+                names.add(testIdentifier.getDisplayName());
+            }
+        }
+    }
+}
