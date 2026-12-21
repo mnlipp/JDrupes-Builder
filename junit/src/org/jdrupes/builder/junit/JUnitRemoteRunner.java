@@ -86,6 +86,7 @@ public class JUnitRemoteRunner extends AbstractGenerator {
     private boolean ignoreFailed;
     private Object syncObject;
     private Duration timeout;
+    private Path workingDirectory;
 
     /// Initializes a new remote test runner.
     ///
@@ -93,6 +94,7 @@ public class JUnitRemoteRunner extends AbstractGenerator {
     ///
     public JUnitRemoteRunner(Project project) {
         super(project);
+        this.workingDirectory = project.directory();
     }
 
     /// Ignore failed tests. If invoked, the test runner does not set the
@@ -128,6 +130,20 @@ public class JUnitRemoteRunner extends AbstractGenerator {
     ///
     public JUnitRemoteRunner timeout(Duration timeout) {
         this.timeout = timeout;
+        return this;
+    }
+
+    /// Set the working directory for the forked JVM. If not invoked, the
+    /// project's directory is used as the working directory. Setting the
+    /// working directory is relevant when the tests write files with
+    /// relative paths, e.g. the logging file handler of the build launched
+    /// by the tests.
+    ///
+    /// @param workingDirectory the working directory
+    /// @return the remote test runner
+    ///
+    public JUnitRemoteRunner workingDirectory(Path workingDirectory) {
+        this.workingDirectory = workingDirectory;
         return this;
     }
 
@@ -216,7 +232,12 @@ public class JUnitRemoteRunner extends AbstractGenerator {
                     .forEach(command::add);
                 logger.atInfo().log("Running tests in project %s in a"
                     + " remote JVM", project().name());
-                var process = new ProcessBuilder(command).inheritIO().start();
+                var processBuilder = new ProcessBuilder(command)
+                    .inheritIO();
+                if (workingDirectory != null) {
+                    processBuilder.directory(workingDirectory.toFile());
+                }
+                var process = processBuilder.start();
                 if (!waitFor(process)) {
                     throw new BuildException().from(project()).message(
                         timeout == null ? "Tests did not terminate"
