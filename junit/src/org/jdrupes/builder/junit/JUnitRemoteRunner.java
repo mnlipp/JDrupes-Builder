@@ -1,6 +1,6 @@
 /*
  * JDrupes Builder
- * Copyright (C) 2025 Michael N. Lipp
+ * Copyright (C) 2026 Michael N. Lipp
  * 
  * This program is free software: you can redistribute it and/or modify
  * it under the terms of the GNU Affero General Public License as
@@ -67,6 +67,27 @@ import static org.jdrupes.builder.java.JavaTypes.*;
 /// resource of this module. The runner writes a summary of the test
 /// results to a file, from which the [TestResult] is created.
 ///
+/// Additional arguments for the forked JVM can be specified with
+/// [#vmArgs]. They are appended to the arguments the runner
+/// passes by default.
+///
+/// If the property {@code junit.debug} is set to a port number (e.g.
+/// by specifying {@code -Pjunit.debug=8000} when starting jdbld), the
+/// forked JVM is started in debug mode, waiting for a debugger
+/// connection on the given port. It is started with the argument
+///
+/// ```
+/// -agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=*:<port>
+/// ```
+///
+/// so that it suspends until a debugger attaches. To avoid
+/// ambiguities, starting a VM in this mode is globally synchronized:
+/// only one such VM runs at a time. While the VM waits for the
+/// connection, a message identifying the project and the provider is
+/// printed on the standard error stream. Note that a timeout, if set
+/// with [#timeout], applies to the whole run, including the time
+/// waiting for the debugger to connect.
+///
 /// A test engine and the JUnit platform launcher must be provided to
 /// the runner's project as dependencies, e.g. as:
 /// ```
@@ -80,13 +101,18 @@ import static org.jdrupes.builder.java.JavaTypes.*;
 ///
 public class JUnitRemoteRunner extends AbstractGenerator {
 
+    /// The key of the property that specifies the port on which the
+    /// forked JVM waits for a debugger connection.
+    public static final String DEBUG_PROPERTY = "junit.debug";
     private static final FluentLogger logger = FluentLogger.forEnclosingClass();
     private static final String RUNNER_RESOURCE = "RemoteRunnerMain.java.txt";
     private static final String RUNNER_SOURCE_FILE = "RemoteRunnerMain.java";
+    private static final Object DEBUG_LOCK = new Object();
     private boolean ignoreFailed;
     private Object syncObject;
     private Duration timeout;
     private Path workingDirectory;
+    private final List<String> vmArguments = new ArrayList<>();
 
     /// Initializes a new remote test runner.
     ///
@@ -147,6 +173,18 @@ public class JUnitRemoteRunner extends AbstractGenerator {
         return this;
     }
 
+    /// Add arguments to be passed to the forked JVM in addition to the
+    /// arguments the runner passes by default. The arguments are
+    /// appended after the default arguments.
+    ///
+    /// @param arguments the VM arguments
+    /// @return the remote test runner
+    ///
+    public JUnitRemoteRunner vmArgs(String... arguments) {
+        Collections.addAll(vmArguments, arguments);
+        return this;
+    }
+
     @Override
     protected <T extends Resource> Collection<T>
             doProvide(ResourceRequest<T> requested) {
@@ -184,9 +222,15 @@ public class JUnitRemoteRunner extends AbstractGenerator {
             .map(ClassTree::root).collect(Collectors.toSet());
 
         // Run the tests
-        var summary = syncObject != null
-            ? runSynchronized(classPath, testClassTrees)
-            : runRemote(classPath, testClassTrees);
+        RemoteSummary summary;
+        var debugPort = context().property(DEBUG_PROPERTY, null);
+        if (debugPort != null) {
+            summary = runDebug(classPath, testClassTrees, debugPort);
+        } else if (syncObject != null) {
+            summary = runSynchronized(classPath, testClassTrees);
+        } else {
+            summary = runRemote(classPath, testClassTrees);
+        }
 
         // Evaluate results
         var result = TestResult.of(project(), this,
@@ -208,24 +252,62 @@ public class JUnitRemoteRunner extends AbstractGenerator {
         }
     }
 
-    @SuppressWarnings("PMD.AvoidLiteralsInIfCondition")
+    @SuppressWarnings({ "PMD.AvoidSynchronizedStatement",
+        "PMD.SystemPrintln" })
+    private RemoteSummary runDebug(String classPath,
+            Set<Path> testClassTrees, String debugPort) {
+        var port = parsePort(debugPort);
+        synchronized (DEBUG_LOCK) {
+            System.err.printf("Waiting for debugger connection on port %d"
+                + " for project %s, provider %s%n", port, project().name(),
+                this);
+            var jdwp = "-agentlib:jdwp=transport=dt_socket,server=y,"
+                + "suspend=y,address=*:" + port;
+            return runRemote(classPath, testClassTrees, jdwp);
+        }
+    }
+
+    private static int parsePort(String value) {
+        int port;
+        try {
+            port = Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            port = -1;
+        }
+        if (port < 1 || port > 65_535) {
+            throw new ConfigurationException().message(
+                "Invalid port for property %s: %s", DEBUG_PROPERTY, value);
+        }
+        return port;
+    }
+
     private RemoteSummary runRemote(String classPath,
             Set<Path> testClassTrees) {
+        return runRemote(classPath, testClassTrees, null);
+    }
+
+    @SuppressWarnings("PMD.AvoidLiteralsInIfCondition")
+    private RemoteSummary runRemote(String classPath,
+            Set<Path> testClassTrees, String additionalVmArgument) {
         try {
             var tempDir = Files.createTempDirectory("junit-remote-runner");
             try {
                 var runnerSource = tempDir.resolve(RUNNER_SOURCE_FILE);
                 Files.writeString(runnerSource, readRunnerSource(),
                     StandardCharsets.UTF_8);
-                var resultsFile = tempDir.resolve("results.txt");
                 var command = new ArrayList<String>();
                 command.add(Path.of(System.getProperty("java.home"), "bin",
                     "java").toString());
                 command.add("--enable-native-access=ALL-UNNAMED");
                 command.add("-Duser.language=en_US");
+                if (additionalVmArgument != null) {
+                    command.add(additionalVmArgument);
+                }
+                command.addAll(vmArguments);
                 command.add("-cp");
                 command.add(classPath);
                 command.add(runnerSource.toString());
+                var resultsFile = tempDir.resolve("results.txt");
                 command.add(resultsFile.toString());
                 command.add(project().name());
                 testClassTrees.stream().map(Path::toString)

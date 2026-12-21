@@ -7,6 +7,23 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
 
 ## Unreleased
 
+### Added
+
+  * Download the sources JAR alongside the main JAR in the `jdbld`
+    bootstrap script and link it into the project's `lib` directory
+    ([2bd7ef3](https://github.com/mnlipp/JDrupes-Builder/commit/2bd7ef3))
+
+  * Add the `JUnitRemoteRunner` provider, which runs JUnit tests in a
+    forked remote JVM
+    ([0a72ca4](https://github.com/mnlipp/JDrupes-Builder/commit/0a72ca4),
+    [820ae9c](https://github.com/mnlipp/JDrupes-Builder/commit/820ae9c))
+
+### Fixed
+
+  * Fix picking up the logging configuration by resolving it relative
+    to the build root
+    ([947854c](https://github.com/mnlipp/JDrupes-Builder/commit/947854c))
+
 ## checkstyle [0.1.1] - 2026-12-18
 
 ### Fixed
