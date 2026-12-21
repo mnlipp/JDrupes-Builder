@@ -16,13 +16,15 @@ jdbld is a build automation tool that:
 
 The entry point is the `jdbld` shell script in the project root.
 
-### Basic Commands
+### Requesting resources by commands
 
 ```bash
 ./jdbld build        # Build all artifacts (command name depends on the project)
-./jdbld test         # Run all tests
+./jdbld test         # Run all tests (command name depends on the project)
 ./jdbld clean        # Remove generated resources
 ```
+
+The available commands are defined by the root project.
 
 ### CLI Flags
 
@@ -202,6 +204,8 @@ project.generator(JavaCompiler::new)
     .addSources(Path.of("src"), "**/*.java")
     .options("--release", "25");
 ```
+
+A list of providers can be found in webpages/provider-index.md.
 
 ### Dependencies and Intents
 
