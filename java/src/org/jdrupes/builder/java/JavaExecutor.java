@@ -61,6 +61,26 @@ import static org.jdrupes.builder.java.JavaTypes.*;
 ///
 /// The working directory is the project directory.
 ///
+/// Additional arguments for the executed JVM can be specified with
+/// [#vmArgs]. They are placed before the main class or module
+/// specification.
+///
+/// If the property {@code javaExecutor.debug} is set to a port number
+/// (e.g. by specifying {@code -PjavaExecutor.debug=8000} when
+/// starting jdbld), the executed JVM is started in debug mode,
+/// waiting for a debugger connection on the given port. It is
+/// started with the argument
+///
+/// ```
+/// -agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=*:<port>
+/// ```
+///
+/// so that it suspends until a debugger attaches. To avoid
+/// ambiguities, starting a JVM in this mode is globally synchronized:
+/// only one such JVM runs at a time. While the JVM waits for the
+/// connection, a message identifying the project and the provider is
+/// printed on the standard error stream.
+///
 /// ## JPMS support
 ///
 /// When [module] is set, execution uses `--module` instead of `-cp`.
@@ -68,10 +88,15 @@ import static org.jdrupes.builder.java.JavaTypes.*;
 /// the main class is specified as `module/class`. Non-modular elements
 /// remain on the classpath (`-cp`).
 ///
+@SuppressWarnings("PMD.TooManyMethods")
 public class JavaExecutor extends AbstractProvider
         implements ResourceRetriever, Renamable, RequiredResourceSupport {
 
+    /// The key of the property that specifies the port on which the
+    /// executed JVM waits for a debugger connection.
+    public static final String DEBUG_PROPERTY = "javaExecutor.debug";
     private static final FluentLogger logger = FluentLogger.forEnclosingClass();
+    private static final Object DEBUG_LOCK = new Object();
     private final Project project;
     private final StreamCollector<Resource> requiredResources
         = new StreamCollector<>(false);
@@ -80,6 +105,7 @@ public class JavaExecutor extends AbstractProvider
     private String mainClass;
     private String module;
     private final List<String> arguments = new ArrayList<>();
+    private final List<String> vmArguments = new ArrayList<>();
 
     /// Initializes a new java executor.
     ///
@@ -186,6 +212,18 @@ public class JavaExecutor extends AbstractProvider
         return this;
     }
 
+    /// Add arguments to be passed to the JVM in addition to the
+    /// arguments this executor passes by default. The arguments are
+    /// placed before the main class or module specification.
+    ///
+    /// @param arguments the VM arguments
+    /// @return the java executor
+    ///
+    public JavaExecutor vmArgs(String... arguments) {
+        Collections.addAll(vmArguments, arguments);
+        return this;
+    }
+
     @Override
     protected <T extends Resource> Collection<T>
             doProvide(ResourceRequest<T> requested) {
@@ -228,18 +266,20 @@ public class JavaExecutor extends AbstractProvider
         } else {
             command = buildClasspathCommand(cpResources);
         }
+        var debugPort = context().property(DEBUG_PROPERTY, null);
+        Integer debug = debugPort == null ? null : parsePort(debugPort);
+        command.addAll(1, vmArguments);
+        if (debug != null) {
+            command.add(1, "-agentlib:jdwp=transport=dt_socket,server=y,"
+                + "suspend=y,address=*:" + debug);
+        }
         logger.atInfo().log("Executing %s",
             command.stream().collect(Collectors.joining(" ")));
 
-        ProcessBuilder processBuilder = new ProcessBuilder(command)
-            .directory(project.directory().toFile())
-            .redirectInput(Redirect.INHERIT);
         try {
-            Process process = processBuilder.start();
-            copyData(process.getInputStream(), context().out());
-            copyData(process.getErrorStream(), context().error());
-            var execResult
-                = ExecResult.of(this, mainClass, process.waitFor());
+            var execResult = debug != null
+                ? executeDebug(command, debug)
+                : executeCommand(command);
             if (execResult.exitValue() != 0) {
                 execResult.setFaulty();
             }
@@ -249,6 +289,43 @@ public class JavaExecutor extends AbstractProvider
         } catch (IOException | InterruptedException e) {
             throw new BuildException().from(this).cause(e);
         }
+    }
+
+    @SuppressWarnings({ "PMD.AvoidSynchronizedStatement",
+        "PMD.SystemPrintln" })
+    private ExecResult<?> executeDebug(List<String> command, int port)
+            throws IOException, InterruptedException {
+        synchronized (DEBUG_LOCK) {
+            System.err.printf("Waiting for debugger connection"
+                + " on port %d for project %s, provider %s%n",
+                port, project.name(), this);
+            return executeCommand(command);
+        }
+    }
+
+    private ExecResult<?> executeCommand(List<String> command)
+            throws IOException, InterruptedException {
+        ProcessBuilder processBuilder = new ProcessBuilder(command)
+            .directory(project.directory().toFile())
+            .redirectInput(Redirect.INHERIT);
+        Process process = processBuilder.start();
+        copyData(process.getInputStream(), context().out());
+        copyData(process.getErrorStream(), context().error());
+        return ExecResult.of(this, mainClass, process.waitFor());
+    }
+
+    private static int parsePort(String value) {
+        int port;
+        try {
+            port = Integer.parseInt(value);
+        } catch (NumberFormatException e) {
+            port = -1;
+        }
+        if (port < 1 || port > 65_535) {
+            throw new ConfigurationException().message(
+                "Invalid port for property %s: %s", DEBUG_PROPERTY, value);
+        }
+        return port;
     }
 
     /// Builds a classpath-based java command.
