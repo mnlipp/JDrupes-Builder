@@ -2,7 +2,9 @@
 
 This document explains how to use the JDrupes-Builder build tool in a project
 that consumes jdbld. It covers invoking the tool, understanding the build
-configuration, and performing common tasks.
+configuration, and performing common tasks. The patterns shown here are the
+ones actually used by the projects in the surrounding workspace (JGrapes,
+jgrapes-paas, VM-Operator, JGrapes-AP, JGrapes-UPnP, JGrapes-WebConsole, ...).
 
 ## What Is jdbld
 
@@ -24,24 +26,39 @@ The entry point is the `jdbld` shell script in the project root.
 ./jdbld clean        # Remove generated resources
 ```
 
-The available commands are defined by the root project.
+The available commands are defined by the root project. Run `./jdbld -h` to
+list them. A command can be scoped to specific projects with the
+`pattern:command` syntax, e.g. `./jdbld core:build` runs the `build` command
+only for the project(s) matching `core`. Patterns are globs applied to the
+project directory: `""` matches the root project, `"*"` matches the root and
+its immediate sub-projects, `"**"` matches all projects.
 
 ### CLI Flags
 
-| Flag                        | Description                                          |
-|-----------------------------|------------------------------------------------------|
-| `-P key=value`              | Override a property from `.jdbld.properties`.        |
-| `-h`              | List available commands and their descriptions.        |
+| Flag                | Description                                          |
+|---------------------|------------------------------------------------------|
+| `-P key=value`      | Override a property from `.jdbld.properties`.        |
+| `-B-x pattern`      | Exclude matching projects from the project scan.     |
+| `-h`, `--help`      | List available commands and their descriptions.      |
+
+The `JAVA_OPTS` environment variable is passed to the JVM. Setting `JDBLD_JAR`
+to a JAR path makes the script use that JAR instead of downloading one — this
+is how the JDrupes-Builder repository builds itself with a freshly built JAR.
 
 ### Bootstrap Mechanism
 
 `jdbld` is a self-bootstrapping script:
-1. It reads `.jdbld.properties` to find the jdbld version.
+1. It reads `.jdbld.properties` to find the jdbld version (default: the
+   release version hardcoded in the script).
 2. If `JDBLD_JAR` is set, it uses that JAR path directly.
-3. Otherwise, it downloads the builder JAR from a Maven repository.
-4. It compiles the build configuration (Java code in `_jdbld/src/`) using the
+3. Otherwise, it downloads the builder JAR from the Codeberg package registry
+   (`https://codeberg.org/api/packages/JDrupes/maven`) into
+   `~/.jdbld/versions/`, along with the sources JAR if one exists. Snapshot
+   versions require `xmlstarlet` to resolve the concrete file name.
+4. It links the JAR as `_jdbld/lib/jdrupes-builder-last-used.jar`.
+5. It compiles the build configuration (Java code in `_jdbld/src/`) using the
    downloaded JAR.
-5. It runs the actual build in a new classloader with the compiled config.
+6. It runs the actual build in a new classloader with the compiled config.
 
 ## Project Structure
 
@@ -59,34 +76,49 @@ project-root/
       App.java
     test/                    # Tests for the build configuration itself
     resources/               # Resources used by build config
+    lib/                     # jdrupes-builder-last-used.jar (symlink)
+    build/                   # Compiled build configuration classes
   src/                       # Application source (per project convention)
   test/                      # Application tests
+  jdbld.log                  # Build log
 ```
 
 ## `.jdbld.properties`
 
 This file configures the build environment:
 
-| Property                     | Description                                      |
-|------------------------------|--------------------------------------------------|
-| `jdbldDirectory`             | Directory with build config Java sources         |
-|                              | (default: `_jdbld`)                              |
-| `jdbldVersion`               | Version of the builder JAR to download           |
-| `jdbldCommonDirectory`       | Shared cache directory (default: `~/.jdbld`)     |
-| `javaHome`                   | Java home override                               |
-| `extensionsRepositories`     | Comma-separated Maven repos for build extensions |
-| `extensionsSnapshotRepository` | Snapshot repo for build extensions            |
-| `buildExtensions`            | Comma-separated Maven coordinates of build-time  |
-|                              | extensions loaded before the user config compiles |
-| `runtimeExtensions`          | Comma-separated Maven coordinates of runtime     |
-|                              | extensions loaded in the build-phase classloader  |
+| Property                       | Description                                |
+|------------------------------|-------------------------------------------|
+| `jdbldDirectory`                | Build config directory (default: `_jdbld`)|
+| `jdbldVersion`                 | Version of the builder JAR to download     |
+| `jdbldCommonDirectory`         | Cache directory (default: `~/.jdbld`)      |
+| `javaHome`                     | Java home override for the `jdbld` script  |
+| `extensionsRepositories`       | Maven repos for build extensions           |
+| `extensionsSnapshotRepository` | Snapshot repo for build extensions         |
+| `buildExtensions`              | Maven coords of build-time extensions      |
+| `runtimeExtensions`            | Maven coords of build-phase extensions     |
 
 A user-level `~/.jdbld/jdbld.properties` can provide defaults overridden by
-the project-level file.
+the project-level file. A typical example from the surrounding projects:
+
+```properties
+jdbldDirectory = _jdbld
+
+extensionsSnapshotRepository = https://codeberg.org/api/packages/JDrupes/maven/
+buildExtensions = \
+    org.jdrupes:jdbld-ext-git:1.0.0,\
+    org.jdrupes:jdbld-ext-bnd:1.1.0,\
+    org.jdrupes:jdbld-ext-nodejs:1.0.0,\
+    org.jdrupes:jdbld-ext-checkstyle:0.1.1,\
+    org.jdrupes:jdbld-ext-pmd:0.2.1
+
+javaHome = /usr/lib/jvm/java-25-openjdk
+```
 
 ## Build Configuration (Java Code)
 
-The build configuration lives under `_jdbld/src/` and is written in Java.
+The build configuration lives under `_jdbld/src/` (package `jdbld`) and is
+written in Java.
 
 ### Root Project
 
@@ -95,11 +127,15 @@ The root project extends `AbstractRootProject` and defines commands:
 ```java
 package jdbld;
 
+import java.nio.file.Path;
 import static org.jdrupes.builder.api.Intent.*;
+import org.jdrupes.builder.api.Project;
 import org.jdrupes.builder.api.ResourceType;
 import static org.jdrupes.builder.api.ResourceType.*;
 import org.jdrupes.builder.core.AbstractRootProject;
+import org.jdrupes.builder.java.JavaProject;
 import org.jdrupes.builder.java.JavaCompiler;
+import org.jdrupes.builder.java.JavaResourceCollector;
 import static org.jdrupes.builder.java.JavaTypes.*;
 
 public class Root extends AbstractRootProject {
@@ -112,13 +148,12 @@ public class Root extends AbstractRootProject {
         dependency(Expose, project(Impl.class));
 
         // Commands
-        commandAlias("build")
+        commandAlias("build").projects("**")
             .description("Build all jars")
-            .resources(of(LibraryJarFileType).using(Supply, Forward));
+            .resources(of(LibraryJarFileType).using(Supply));
         commandAlias("test")
             .description("Run all tests")
-            .projects("**")
-            .resources(of(TestResultType).using(Supply));
+            .resources(of(TestResultType));
     }
 
     @Override
@@ -128,14 +163,23 @@ public class Root extends AbstractRootProject {
             project.generator(JavaCompiler::new)
                 .addSources(Path.of("src"), "**/*.java")
                 .options("--release", "25");
+            project.generator(JavaResourceCollector::new)
+                .add(Path.of("resources"), "**/*");
         }
     }
 }
 ```
 
+`of(ResourceType)` creates a `ResourceRequest` (an instance method inherited
+from `AbstractProvider`). A request without explicit intents (e.g.
+`of(TestResultType)` in a command) is expanded to use all intents when the
+command is registered.
+
 ### Sub-Projects
 
-Sub-projects extend `AbstractProject`:
+Sub-projects extend `AbstractProject`. The name defaults to the simple class
+name and the directory to the lowercased name, both can be overridden with
+named parameters:
 
 ```java
 public class Api extends AbstractProject implements JavaProject {
@@ -146,7 +190,7 @@ public class Api extends AbstractProject implements JavaProject {
 
 public class Impl extends AbstractProject implements JavaProject {
     public Impl() {
-        super(name("impl"), directory(Path.of("impl")));
+        // super() with no arguments: name "Impl", directory "impl"
         dependency(Expose, project(Api.class));
         dependency(Consume, new MvnRepoLookup()
             .resolve("com.google.guava:guava:33.0.0-jre"));
@@ -157,16 +201,34 @@ public class Impl extends AbstractProject implements JavaProject {
 ### Test Projects (Merged)
 
 A `MergedTestProject` shares its directory with the parent and compiles from
-`test/` rather than `src/`:
+`test/` (resources from `test-resources/`) rather than `src/`. It must
+specify a parent and must not specify a directory:
 
 ```java
 public class ImplTest extends AbstractProject
         implements JavaProject, MergedTestProject {
     public ImplTest() {
         super(parent(Impl.class));
-        dependency(Consume, project(Impl.class));
-        dependency(Supply, JUnitTestRunner::new);
     }
+}
+```
+
+The common setup for test projects (JUnit dependencies, test runner) usually
+lives in the root's `prepareProject`:
+
+```java
+if (project instanceof MergedTestProject) {
+    project.generator(JavaCompiler::new)
+        .addSources(Path.of("test"), "**/*.java");
+    project.generator(JavaResourceCollector::new)
+        .add(Path.of("test-resources"), "**/*");
+    project.dependency(Consume, new MvnRepoLookup()
+        .bom("org.junit:junit-bom:5.14.2")
+        .resolve("org.junit.jupiter:junit-jupiter-api")
+        .resolve("org.junit.jupiter:junit-jupiter-params")
+        .resolve("org.junit.jupiter:junit-jupiter-engine"));
+    project.dependency(Supply, JUnitTestRunner::new)
+        .syncOn(Root.class);
 }
 ```
 
@@ -175,26 +237,36 @@ public class ImplTest extends AbstractProject
 ### Resources
 
 A resource is the fundamental build unit. Key types:
-- `FileResource` — a single file
-- `FileTree<T>` — files matching a glob pattern
+- `FileResource` / `FileTree<T>` — a single file / files matching a glob
+- `InputResource` / `InputTree<T>` — resources treated as build inputs
 - `JavaSourceFile` / `JavaSourceTree` — Java source files/trees
 - `ClassFile` / `ClassTree` — compiled class files/trees
 - `CodeContribution` — classpath or module-path entries
-- `JarFile` / `LibraryJarFile` / `AppJarFile` — JAR artifacts
+- `JarFile` / `LibraryJarFile` / `AppJarFile` / `SourcesJarFile` /
+  `JavadocJarFile` — JAR artifacts
+- `MvnRepoJarFile` / `MvnRepoLibraryJarFile` — JARs from a Maven repository
+- `PomFile` — a generated or resolved POM
 - `TestResult` — test execution result
+- `ExecResult` — result of running an application/script
 - `ProjectVersion` — version information
 - `Cleanliness` — triggers cache invalidation (for `clean`)
 
 Resources are requested via `of(ResourceType)`, e.g.
-`of(LibraryJarFileType)` or `of(TestResultType)`.
+`of(LibraryJarFileType)` or `of(TestResultType)`. Named variants of requests
+are created with `withName(...)`, e.g.
+`of(ExecResultType).withName("ConsoleApp")`.
 
 Resource types are created as anonymous subclasses:
-`new ResourceType<SomeType>() {}` — this captures the actual type for generics.
+`new ResourceType<SomeType>() {}` — this captures the actual type for
+generics. Alternatively, use the static `ResourceType.resourceType(Class)`
+factory. Common type collections: `JavaTypes`, `MvnRepoTypes`, `GitTypes`,
+`CheckstyleTypes`, `PmdTypes`, `EclipseTypes`, `DistributionTypes`.
 
 ### Providers and Generators
 
 - **Provider** — anything that can produce resources in response to a request.
-  Extend `AbstractProvider` and implement `doProvide(ResourceRequest<T>)`.
+  Extend `AbstractProvider` and implement
+  `doProvide(ResourceRequest<T>)`, which returns a `Collection<T>`.
 - **Generator** — a provider that generates new artifacts. Extend
   `AbstractGenerator`. Must handle `CleanlinessType` for the `clean` command.
 
@@ -204,6 +276,10 @@ project.generator(JavaCompiler::new)
     .addSources(Path.of("src"), "**/*.java")
     .options("--release", "25");
 ```
+
+For a `MergedTestProject`, `generator(...)` is shorthand for
+`dependency(Consume, ...)`; for normal projects it means
+`dependency(Supply, ...)`. Use `dependency(Intent, ...)` to be explicit.
 
 A list of providers can be found in webpages/provider-index.md.
 
@@ -227,28 +303,38 @@ dependency(Consume, new MvnRepoLookup()          // Maven compile-only dep
 dependency(Forward, project(Bnd.class));         // Pass to dependents only
 ```
 
+Every sub-project automatically gets a `Forward` dependency from its parent,
+which is replaced when the parent explicitly adds a dependency.
+
 ### Maven Dependencies
 
 Use `MvnRepoLookup` to resolve dependencies from Maven repositories:
 
 ```java
 new MvnRepoLookup()
-    .resolve("com.google.guava:guava:33.0.0-jre")
-    .resolve("org.slf4j:slf4j-api:2.0.17");
+    .addRepositories(project.get(LookupRepositories))
+    .bom("org.junit:junit-bom:5.14.2")
+    .resolve("org.junit.jupiter:junit-jupiter-api")
+    .resolve("org.junit.jupiter:junit-jupiter-engine");
 ```
 
-Supports BOMs, transitive resolution, and source/javadoc downloads. Set
-`LookupRepositories` property on the root project to configure repositories.
+Supports BOMs, transitive resolution, and source/javadoc downloads. Set the
+`LookupRepositories` property on the root project to configure the repository
+list centrally, then use `addRepositories(get(LookupRepositories))` in each
+lookup. `MavenContext` provides helpers: `mavenCentral()`,
+`jdbldDistribution()`, `createRepository(id, uri, MvnVersionType...)`, and
+`createDefaultPolicy(type, snapshots)`.
 
 ### Properties
 
 Set typed properties on projects. Properties are inherited from parent to
-child. Core properties:
+child. Core properties (`CoreProperties`):
 - `Version` — project version (default: `"0.0.0"`)
 - `BuildDirectory` — build output directory (default: `"build"`)
 - `Encoding` — file encoding (default: `"UTF-8"`)
 
-Maven properties (`MvnProperties`): `GroupId`, `ArtifactId`, etc.
+Maven properties (`MvnProperties`): `GroupId`, `ArtifactId`,
+`LookupRepositories`, `PublishingDestinations`.
 
 ```java
 project.set(GroupId, "org.example");
@@ -256,47 +342,73 @@ project.set(ArtifactId, "my-app");
 project.set(Version, "1.0.0");
 ```
 
-## Built-in Extensions
+## Extensions
 
-| Extension  | Capabilities                                       |
-|------------|----------------------------------------------------|
-| `java`     | `JavaCompiler`, `JavaResourceCollector`,           |
-|            | `JarBuilder`, `UberJarBuilder`, `Javadoc`,         |
-|            | `JavaExecutor`                                     |
-| `junit`    | `JUnitTestRunner` — runs JUnit 5 tests             |
-| `mvnrepo`  | `MvnRepoLookup`, `MvnPublisher`, `PomFileGenerator`,|
-|            | `SourcesJarBuilder`, `JavadocJarBuilder`           |
-| `bnd`      | `BndAnalyzer` — OSGi manifest computation          |
-| `git`      | `VersionTagger` — Git version tags                 |
-| `nodejs`   | `NpmExecutor`, `NodeJsDownloader`                  |
-| `eclipse`  | `EclipseConfigurator` — generates `.project`,      |
-|            | `.classpath`                                       |
-| `vscode`   | `VscodeConfigurator` — generates `tasks.json`,     |
-|            | `launch.json`                                      |
+The core JAR provides the `java`, `junit`, `mvnrepo`, `eclipse`, `vscode`,
+and `distribution` modules. Additional extensions are separate artifacts
+loaded via `buildExtensions` (build-time) or `runtimeExtensions`
+(build-phase classloader) in `.jdbld.properties`. All `jdbld-ext-*`
+artifacts are external:
 
-External extensions are loaded via `buildExtensions` or
-`runtimeExtensions` in `.jdbld.properties`.
+| Extension                  | Capabilities                                    |
+|--------------------------|------------------------------------------------|
+| `java`                     | `JavaCompiler`, `JavaResourceCollector`,        |
+|                            | `JarBuilder`, `LibraryBuilder`, `Javadoc`,      |
+|                            | `JavaExecutor`, `ClasspathScanner`              |
+| `distribution`             | `UberJarBuilder`, `ApplicationBuilder`          |
+| `junit`                    | `JUnitTestRunner`, `JUnitRemoteRunner`          |
+| `mvnrepo`                  | `MvnRepoLookup`, `MvnPublisher`,                |
+|                            | `PomFileGenerator`, `SourcesJarBuilder`,        |
+|                            | `JavadocJarBuilder`                             |
+| `eclipse`                  | `EclipseConfigurator`, `EclipseLauncher`        |
+| `vscode`                   | `VscodeConfigurator`                            |
+| `jdbld-ext-git`            | `VersionTagger` — Git version tags              |
+| `jdbld-ext-bnd`            | `BndAnalyzer`, `BndBaseliner` — OSGi manifest   |
+|                            | computation and baseline evaluation             |
+| `jdbld-ext-nodejs`         | `NpmExecutor`, `NodeJsDownloader`               |
+| `jdbld-ext-checkstyle`     | `CheckstyleChecker` — runs Checkstyle           |
+| `jdbld-ext-pmd`            | `PmdChecker` — runs PMD                         |
 
 ## Common Patterns
 
 ### Defining a Build Command
 
 ```java
-commandAlias("build")
+commandAlias("build").projects("**")
     .description("Build all jars")
-    .resources(of(LibraryJarFileType).using(Supply, Forward));
+    .resources(of(LibraryJarFileType).using(Supply));
 ```
 
 The command triggers the resource requests, which causes the build engine to
-execute the necessary generators.
+execute the necessary generators. The built-in `clean` command is registered
+by `AbstractRootProject` and works on all projects.
+
+### Running an Application
+
+```java
+dependency(Supply, JavaExecutor::new)
+    .name("app")
+    .mainClass("org.example.app.Main")
+    .args("--config", "config.yaml");
+
+commandAlias("runApp")
+    .resources(of(ExecResultType).withName("app"));
+```
+
+`JavaExecutor` supports `module(...)` for module-path execution, `vmArgs(...)`
+for JVM arguments, `addFrom(...)` to derive its classpath from providers, and
+`required(...)` to wait for resources. Set `-PjavaExecutor.debug=<port>` to
+start the executed JVM in debug mode.
 
 ### Multi-Project Setup with `prepareProject`
 
-Override `prepareProject(Project)` in the root to apply common configuration:
+Override `prepareProject(Project)` in the root to apply common configuration
+to every project. This is the established pattern in the surrounding projects:
 
 ```java
 @Override
 public void prepareProject(Project project) {
+    project.set(GroupId, "org.example");
     if (project instanceof JavaProject) {
         project.generator(JavaCompiler::new)
             .addSources(Path.of("src"), "**/*.java")
@@ -304,31 +416,115 @@ public void prepareProject(Project project) {
         project.generator(JavaResourceCollector::new)
             .add(Path.of("resources"), "**/*");
     }
+    if (project instanceof JavaLibraryProject) {
+        project.generator(PomFileGenerator::new);
+        project.generator(LibraryBuilder::new)
+            .addFrom(project.providers().select(Supply));
+        project.generator(SourcesJarBuilder::new);
+        project.generator(JavadocJarBuilder::new);
+        project.generator(MvnPublisher::new);
+    }
 }
+```
+
+### Git-Based Versioning
+
+A common pattern is deriving the version from Git tags using the
+`jdrupes-gitversioning` library (`VersionEvaluator`), combined with the
+`VersionTagger` generator from `jdbld-ext-git`:
+
+```java
+if (project instanceof RootProject rootPrj) {
+    project.set(GitApi, VersionTagger.setGitApi(rootPrj));
+}
+var git = project.<Git> get(GitApi);
+var evaluator = VersionEvaluator
+    .forRepository(git.getRepository())
+    .tagFilter(new DefaultTagFilter().prepend(tagPrefix))
+    .tagProcessor(new MavenStyleTagProcessor()
+        .ignoreBranches("testing/.*", "release/.*", "develop/.*"))
+    .subDirectory(project.directory());
+project.set(Version, evaluator.version());
+project.generator(VersionReporter::new);
+project.generator(VersionTagger::new).prefixEvaluator(_ -> tagPrefix);
+```
+
+The `releaseTag` command creates tags:
+```java
+commandAlias("releaseTag").projects("**")
+    .resources(of(GitVersionTagType).using(Supply));
 ```
 
 ### Publishing to Maven
 
 ```java
+generator(MvnPublisher::new);
+// or with explicit destinations:
 generator(MvnPublisher::new)
     .destinations(get(PublishingDestinations));
 ```
 
 Then use commands:
 ```java
-commandAlias("mavenPublication")
-    .projects("**")
-    .resources(of(MvnPublicationType).using(Supply));
 commandAlias("mavenInstallation")
+    .description("Install artifacts in local maven repository")
     .projects("**")
     .resources(of(MvnInstallationType).using(Supply));
+commandAlias("mavenPublication")
+    .resources(of(MvnPublicationType));
 ```
+
+Credentials and signing information are obtained through properties;
+`MvnPublisher.signWith(...)` configures signing.
+
+### Npm Integration
+
+`NpmExecutor` (from `jdbld-ext-nodejs`) runs npm tasks. A version must be
+set. Typical pattern from the surrounding projects:
+
+```java
+public static NpmExecutor prepareNpm(NpmExecutor executor) {
+    executor.nodeJsVersion("25.7.0").name("npmInstall");
+    var project = executor.project();
+    if (!(project instanceof RootProject)) {
+        executor.required(project.rootProject()
+            .resources(project.of(ExecResultType).using(Consume)
+                .withName("npmInstall")));
+    }
+    return executor;
+}
+```
+
+Use `output(...)` or `provideResources(...)` to expose generated resources
+(e.g. downloaded frontend libraries as `JavaResourceTreeType`), and
+`args(...)` to pass npm arguments.
+
+### OSGi Bundles (bnd)
+
+For projects with a `bnd.bnd` file, `BndAnalyzer` (from `jdbld-ext-bnd`)
+computes the OSGi manifest:
+
+```java
+project.dependency(Consume, BndAnalyzer::new)
+    .instruction("Bundle-SymbolicName", project.name())
+    .instruction("Bundle-Version", bundleVersion)
+    .instructions(project.directory().resolve("bnd.bnd"));
+```
+
+### IDE Configuration
+
+`EclipseConfigurator` generates `.project`/`.classpath` files;
+`VscodeConfigurator` generates VS Code configuration. Both support adaptation
+hooks, e.g. `adaptProjectConfiguration`, `adaptClasspathConfiguration`,
+`adaptJdtCorePrefs`, and `adaptConfiguration`.
 
 ## How the Build Engine Works (Briefly)
 
 1. The bootstrap phase compiles `_jdbld/src/` Java sources.
-2. A new classloader loads the compiled config plus the builder classes.
-3. The root project is discovered by scanning for `RootProject` implementations.
+2. A new classloader loads the compiled config plus the builder classes
+   (plus any `runtimeExtensions`).
+3. The root project is discovered by scanning for `RootProject`
+   implementations (classes implementing `Project` but not `Masked`).
 4. Commands map to resource requests. When a command runs, the engine
    evaluates resource requests, which triggers providers (generators) to
    produce the requested resources.
@@ -344,6 +540,8 @@ commandAlias("mavenInstallation")
   repository configuration.
 - **Commands are project-defined** — there are no fixed "build" or "test"
   commands. Use `./jdbld -h` to discover what's available.
+- **Use `pattern:command`** to run a command for a subset of projects,
+  e.g. `./jdbld core:build`.
 - **The `clean` command is built-in** and works on all projects.
 - **Sub-projects are defined as Java classes** — each class extending
   `AbstractProject` is a sub-project. The directory structure mirrors the
@@ -353,4 +551,12 @@ commandAlias("mavenInstallation")
 - **Intents matter** — `Expose` vs `Consume` vs `Forward` determines
   dependency visibility. When adding a dependency, choose the right intent.
 - **Merged test projects** implement `MergedTestProject` and compile from
-  `test/`. They automatically get the parent's classpath.
+  `test/` (resources from `test-resources/`). They automatically get the
+  parent's classpath.
+- **Report errors as `BuildException`** — use
+  `throw new BuildException().from(project).cause(e)` in build
+  configuration code.
+- **Bootstrap self-builds use `JDBLD_JAR`** — when working on the
+  JDrupes-Builder repository itself, pass the freshly built JAR via
+  `JDBLD_JAR=build/app/jdrupes-builder-current.jar ./jdbld ...` and exclude
+  test projects with `-B-x "test-projects/*project*"`.
