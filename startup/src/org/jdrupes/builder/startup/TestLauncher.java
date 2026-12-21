@@ -18,9 +18,7 @@
 
 package org.jdrupes.builder.startup;
 
-import com.google.common.flogger.FluentLogger;
 import java.nio.file.Path;
-import java.util.Properties;
 import java.util.stream.Stream;
 import org.jdrupes.builder.api.ConfigurationException;
 import org.jdrupes.builder.api.Launcher;
@@ -40,8 +38,6 @@ import org.jdrupes.builder.core.ScopedValueContext;
 @SuppressWarnings("PMD.TestClassWithoutTestCases")
 public class TestLauncher extends BuildProjectLauncher {
 
-    private static final FluentLogger logger = FluentLogger.forEnclosingClass();
-
     /// Initializes a new test launcher.
     ///
     /// @param classloader the classloader
@@ -52,12 +48,6 @@ public class TestLauncher extends BuildProjectLauncher {
     public TestLauncher(ClassLoader classloader, Path buildRoot,
             String[] args) {
         super(classloader, buildRoot, args);
-    }
-
-    @Override
-    protected void doConfigureLogging(Path buildRoot, Properties jdbldProps) {
-        logger.atConfig()
-            .log("Re-configuration of logging is skipped for jdbld tests.");
     }
 
     @Override

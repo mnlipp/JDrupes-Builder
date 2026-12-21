@@ -45,7 +45,9 @@ public class TestProjects extends AbstractProject {
             .resolve("org.junit.platform:junit-platform-launcher"));
         // The tests launch builds, which log via flogger. The forked
         // JVM's class path must provide a logging platform.
-        project.dependency(Consume, new MvnRepoLookup()
-            .resolve("com.google.flogger:flogger-system-backend:0.9"));
+        project.dependency(Consume, new MvnRepoLookup().resolve(
+            "com.google.flogger:flogger-system-backend:0.9",
+            "org.slf4j:slf4j-api:2.0.17",
+            "org.slf4j:slf4j-jdk14:2.0.17"));
     }
 }

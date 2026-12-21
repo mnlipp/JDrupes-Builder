@@ -126,9 +126,9 @@ public abstract class AbstractLauncher extends LauncherBase
         // Get logging configuration
         InputStream props;
         try {
-            props = Files.newInputStream(Path.of(
+            props = Files.newInputStream(buildRoot.resolve(Path.of(
                 jdbldProps.getProperty(DefaultBuildContext.JDBLD_DIRECTORY),
-                "logging.properties"));
+                "logging.properties")));
         } catch (IOException e) {
             props = BootstrapProjectLauncher.class
                 .getResourceAsStream("logging.properties");
