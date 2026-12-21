@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
-## Unreleased
+## jdbld [1.2.0] - 2026-12-21
 
 ### Added
 
@@ -16,7 +16,14 @@ and this project adheres to [Semantic Versioning](http://semver.org/).
   * Add the `JUnitRemoteRunner` provider, which runs JUnit tests in a
     forked remote JVM
     ([0a72ca4](https://github.com/mnlipp/JDrupes-Builder/commit/0a72ca4),
-    [820ae9c](https://github.com/mnlipp/JDrupes-Builder/commit/820ae9c))
+    [820ae9c](https://github.com/mnlipp/JDrupes-Builder/commit/820ae9c),
+    [8f11776](https://github.com/mnlipp/JDrupes-Builder/commit/8f11776),
+    [1e8951a](https://github.com/mnlipp/JDrupes-Builder/commit/1e8951a))
+
+  * Allow specifying additional VM arguments for the JVM executed by
+    `JavaExecutor` and starting that JVM in debug mode with the
+    `javaExecutor.debug` property
+    ([0cd508e](https://github.com/mnlipp/JDrupes-Builder/commit/0cd508e))
 
 ### Fixed
 
