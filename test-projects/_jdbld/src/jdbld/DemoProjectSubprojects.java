@@ -23,7 +23,7 @@ import static org.jdrupes.builder.api.Intent.*;
 import org.jdrupes.builder.core.AbstractProject;
 import org.jdrupes.builder.java.JavaCompiler;
 import org.jdrupes.builder.java.JavaResourceCollector;
-import org.jdrupes.builder.junit.JUnitTestRunner;
+import org.jdrupes.builder.junit.JUnitRemoteRunner;
 
 public class DemoProjectSubprojects extends AbstractProject
         implements JdbldTestProject {
@@ -39,7 +39,7 @@ public class DemoProjectSubprojects extends AbstractProject
         dependency(Consume, project(Vscode.class));
         dependency(Consume, project(JUnit.class));
         dependency(Consume, project(MvnRepo.class));
-        TestProjects.prepareProject(this);
+        TestProjects.testProjectSetup(this);
 
         // Consume only generators
         dependency(Consume, JavaCompiler::new).addSources(Path.of("_jdbld/src"),
@@ -47,6 +47,6 @@ public class DemoProjectSubprojects extends AbstractProject
             .destination(directory().resolve("_jdbld/build/classes"));
         dependency(Consume, JavaResourceCollector::new).add(Path.of(
             "_jdbld/resources"), "**/*");
-        dependency(Supply, JUnitTestRunner::new);
+        dependency(Supply, JUnitRemoteRunner::new);
     }
 }

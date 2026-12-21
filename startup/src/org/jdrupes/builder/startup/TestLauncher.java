@@ -22,6 +22,7 @@ import com.google.common.flogger.FluentLogger;
 import java.nio.file.Path;
 import java.util.Properties;
 import java.util.stream.Stream;
+import org.jdrupes.builder.api.ConfigurationException;
 import org.jdrupes.builder.api.Launcher;
 import org.jdrupes.builder.api.Project;
 import org.jdrupes.builder.api.Resource;
@@ -62,11 +63,20 @@ public class TestLauncher extends BuildProjectLauncher {
     @Override
     public <T extends Resource> Stream<T> resources(Stream<Project> projects,
             ResourceRequest<T> request) {
-        var snapshot = ScopedValueContext.snapshot();
         @SuppressWarnings("PMD.CloseResource")
         var context = rootProject().context();
+        // The test launcher may be called in process and the request chain
+        // exists or in a new process and the request chain does not exists.
+        // Handle both cases.
+        var carriers = ScopedValueContext.snapshot().carriers();
+        try {
+            carriers = context.startRequestChain(carriers);
+        } catch (ConfigurationException e) { // NOPMD
+            // Ignore, we're running in process
+        }
+        var extCarriers = carriers;
         var result = reportBuildException(() -> projects.parallel()
-            .map(p -> snapshot.where(scopedBuildContext, context)
+            .map(p -> extCarriers.where(scopedBuildContext, context)
                 .call(() -> context.resources(p, request)))
             .flatMap(r -> r).toList().stream());
         if (request.isFor(CleanlinessType)) {

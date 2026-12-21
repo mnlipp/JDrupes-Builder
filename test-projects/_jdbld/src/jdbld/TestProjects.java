@@ -23,16 +23,29 @@ import org.jdrupes.builder.api.Project;
 import org.jdrupes.builder.core.AbstractProject;
 import org.jdrupes.builder.mvnrepo.MvnRepoLookup;
 
+/**
+ * This project serves as a common root for all test projects.
+ */
 public class TestProjects extends AbstractProject {
-
-    public static void prepareProject(Project project) {
-        project.dependency(Consume, new MvnRepoLookup()
-            .bom("org.junit:junit-bom:5.14.2")
-            .resolve("org.junit.jupiter:junit-jupiter-api")
-            .resolve("org.junit.jupiter:junit-jupiter-engine"));
-    }
 
     public TestProjects() {
         super(name("test-projects"));
+    }
+
+    /**
+     * Common setup used by all test project configurations.
+     * 
+     * @param project
+     */
+    public static void testProjectSetup(Project project) {
+        project.dependency(Consume, new MvnRepoLookup()
+            .bom("org.junit:junit-bom:5.14.2")
+            .resolve("org.junit.jupiter:junit-jupiter-api")
+            .resolve("org.junit.jupiter:junit-jupiter-engine")
+            .resolve("org.junit.platform:junit-platform-launcher"));
+        // The tests launch builds, which log via flogger. The forked
+        // JVM's class path must provide a logging platform.
+        project.dependency(Consume, new MvnRepoLookup()
+            .resolve("com.google.flogger:flogger-system-backend:0.9"));
     }
 }

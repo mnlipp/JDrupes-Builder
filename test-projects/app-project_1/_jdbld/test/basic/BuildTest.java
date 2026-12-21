@@ -76,8 +76,9 @@ class BuildTest {
             .collect(Collectors.toSet());
         assertEquals(1, prjs.size());
         Project base1 = prjs.iterator().next();
-        var resTrees = base1.resources(base1.of(JavaResourceTreeType)
-            .usingAll()).collect(Collectors.toSet());
+        var resTrees = launcher.resources(Stream.of(base1),
+            base1.of(JavaResourceTreeType).usingAll())
+            .collect(Collectors.toSet());
         var copiedTree = resTrees.stream()
             .filter(t -> t.root().toString().contains("copied")).findFirst();
         assertTrue(copiedTree.isPresent());
@@ -91,8 +92,9 @@ class BuildTest {
             .collect(Collectors.toSet());
         assertEquals(1, prjs.size());
         Project base1 = prjs.iterator().next();
-        var resTrees = base1.resources(base1.of(JavaResourceTreeType)
-            .usingAll()).collect(Collectors.toSet());
+        var resTrees = launcher.resources(Stream.of(base1),
+            base1.of(JavaResourceTreeType).usingAll())
+            .collect(Collectors.toSet());
         var scriptTree = resTrees.stream().filter(t -> t.root().toString()
             .contains("fromScript")).findFirst();
         assertTrue(scriptTree.isPresent());
