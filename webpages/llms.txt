@@ -1,0 +1,4 @@
+# JDrupes-Builder (jdbld) — Agent Usage Guide
+
+See `llms.txt` in the
+[source repository](https://codeberg.org/JDrupes/JDrupes-Builder/raw/branch/main/llms.txt).
