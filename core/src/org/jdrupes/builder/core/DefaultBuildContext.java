@@ -151,8 +151,8 @@ public class DefaultBuildContext implements BuildContext {
 
     /// Start request chain.
     ///
-    /// @param carriers the carriers
-    /// @return the scoped value. carrier
+    /// @param carriers the carriers (end of chain)
+    /// @return the new end of carriers (the carrier for the request chain)
     ///
     public ScopedValue.Carrier startRequestChain(ScopedValue.Carrier carriers) {
         if (requestChainEnd.isBound()) {

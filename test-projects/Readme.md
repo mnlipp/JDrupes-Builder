@@ -7,11 +7,16 @@ directives for building them and running the tests. The build configuration
 makes use jdbld's merge feature, so think of `/_jdbld/src` and
 `test-projects/_jdbld/src` as the same folder.
 
-The individual test project's building configuration is a simplified
-variant of the `BootstrapBuild` which compiles the sources and resources
-from the test project's `_jdbld` folder. It adds, however, the test cases
-found in `_jdbld/test` to the build. The resulting classes are then
-used to run the test cases.
+The individual test project's build configuration is a simplified
+variant of the `BootstrapBuild`, which compiles the sources and resources
+from the test project's `_jdbld` folders. In addition to what the
+`BootstrapBuild` does, the building configuration adds the test cases
+found in `_jdbld/test` to the build. Normally, the builder creates a
+`BuildProjectLauncher` using the compiled classes and requests resources
+as specified by the command definition. For the test projects,
+each unit test (class) from the `_jdbld/test` directories creates a
+`TestLauncher` instead, and uses it to request resources in the individual
+test cases.
 
 All test projects are valid jdbld projects, i.e. they can also be build
 from the command line. To avoid confusion, they don't contain the `jdbld`
