@@ -5,6 +5,25 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](http://keepachangelog.com/)
 and this project adheres to [Semantic Versioning](http://semver.org/).
 
+## jdbld [1.2.1] - 2026-12-29
+
+### Changed
+
+  * Adopt the canonical name `llms.txt` for the agent usage guide,
+    renamed from `jdbld-agents.md`, and add a pointer page to the
+    website
+    ([1dc2740](https://github.com/mnlipp/JDrupes-Builder/commit/1dc2740))
+
+  * Expand the agent usage guide with the pattern-scoped command
+    syntax, CLI flags, and bootstrap details
+    ([6a4b6e5](https://github.com/mnlipp/JDrupes-Builder/commit/6a4b6e5),
+    [494c799](https://github.com/mnlipp/JDrupes-Builder/commit/494c799))
+
+### Fixed
+
+  * Fix duplicate classpath entries for merged test projects
+    ([f046aaa](https://github.com/mnlipp/JDrupes-Builder/commit/f046aaa))
+
 ## jdbld [1.2.0] - 2026-12-21
 
 ### Added
