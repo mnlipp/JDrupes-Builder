@@ -101,12 +101,13 @@ import org.w3c.dom.Node;
 /// a `module-info.class`. Referenced libraries are added to the module-path
 /// if [CodeContribution#isModular()] returns `true`.
 /// 
-/// Resources from [MergedTestProject]s are always added to the classpath.
-/// This ensures maximum visibility of the classes under test. Making the
-/// test project modular, i.e. adding a `module-info.java` is not supported
-/// by Eclipse. It effectively merges the sources from `src/` and `test/`
-/// and complains about a duplicate `module-info.java` if such a file
-/// exists in the `test` folder.
+/// Resources from [MergedTestProject]s are always added to the classpath,
+/// unless the parent project (or another test project) already contributes
+/// them. This ensures maximum visibility of the classes under test. Making
+/// the test project modular, i.e. adding a `module-info.java` is not
+/// supported by Eclipse. It effectively merges the sources from `src/` and
+/// `test/` and complains about a duplicate `module-info.java` if such a
+/// file exists in the `test` folder.
 /// 
 /// ## Eclipse launcher
 /// 
@@ -382,34 +383,50 @@ public class EclipseConfigurator extends AbstractGenerator {
             .resources(of(CodeContributionType).using(Supply))
             .filter(cc -> cc instanceof ClassTree).map(cc -> (ClassTree) cc)
             .filter(cc -> cc.isModular()).findAny().isPresent();
+
+        // Collect the contributions of the provider projects. Test
+        // projects contribute nothing here (see addProject).
+        final var providerProjects = project().providers()
+            .filter(p -> p instanceof Project)
+            .select(Consume, Reveal, Expose, Forward)
+            .toList().stream().map(Project.class::cast).toList();
+        final Set<CodeContribution> providedByProjects = new HashSet<>();
+        providerProjects.stream()
+            .filter(p -> !(p instanceof MergedTestProject))
+            .forEach(p -> providedByProjects.addAll(p.resources(
+                of(CodeContributionType).using(Supply, Expose)).toList()));
+
+        // Determine the jars contributed by the project itself. Their
+        // paths are used to suppress duplicate entries when the resources
+        // of merged test projects are added.
+        final Set<Path> addedJarPaths = new HashSet<>();
+        final Set<LibraryJarFile> ownJars = project()
+            .resources(of(LibraryJarFileType).using(Consume, Reveal, Expose))
+            .filter(jf -> !providedByProjects.contains(jf))
+            .filter(jf -> addedJarPaths.add(jf.path()))
+            .collect(Collectors.toSet());
+
         var classpath = doc.appendChild(doc.createElement("classpath"));
-        addCompilationResources(doc, classpath, isModular, project());
+        addCompilationResources(doc, classpath, isModular, project(),
+            addedJarPaths);
         addJavaResources(doc, classpath, project());
 
         // Add projects
-        final Set<CodeContribution> providedByProjects = new HashSet<>();
         final Set<Project> exposed = project().providers().select(Expose)
             .filter(p -> p instanceof Project).map(Project.class::cast)
             .collect(Collectors.toSet());
-        project().providers().filter(p -> p instanceof Project)
-            .select(Consume, Reveal, Expose, Forward)
-            .toList().stream().map(Project.class::cast).forEach(p -> {
-                addProject(
-                    doc, classpath, providedByProjects, exposed, isModular, p);
-            });
+        providerProjects.forEach(p -> {
+            addProject(doc, classpath, exposed, isModular, p,
+                addedJarPaths);
+        });
 
         // Add jars
         final Set<CodeContribution> exposedByProject = new HashSet<>();
         exposedByProject.addAll(project()
             .resources(of(CodeContributionType).using(Expose))
             .toList());
-        project().resources(of(LibraryJarFileType)
-            .using(Consume, Reveal, Expose))
-            .filter(jf -> !providedByProjects.contains(jf))
-            .collect(Collectors.toSet()).stream().forEach(jf -> {
-                addJarFileEntry(doc, classpath, isModular, jf,
-                    exposedByProject.contains(jf), false);
-            });
+        ownJars.forEach(jf -> addJarFileEntry(doc, classpath, isModular, jf,
+            exposedByProject.contains(jf), false));
 
         // Allow derived class to override
         classpathAdaptor.accept(doc, classpath);
@@ -420,14 +437,17 @@ public class EclipseConfigurator extends AbstractGenerator {
 
     @SuppressWarnings("PMD.AvoidDuplicateLiterals")
     private void addProject(Document doc, Node classpath,
-            final Set<CodeContribution> providedByProject,
-            final Set<Project> exposed, boolean useModules, Project project) {
+            final Set<Project> exposed, boolean useModules, Project project,
+            final Set<Path> addedJarPaths) {
         if (project instanceof MergedTestProject) {
             if (project.parentProject().get().equals(project())) {
                 // Test projects contribute their resources to the
                 // parent. They are always put on the classpath for
-                // maximum visibility.
-                addCompilationResources(doc, classpath, false, project);
+                // maximum visibility, unless they are already
+                // contributed by the parent project or by another
+                // test project.
+                addCompilationResources(doc, classpath, false, project,
+                    addedJarPaths);
                 addJavaResources(doc, classpath, project);
             }
             return;
@@ -455,11 +475,6 @@ public class EclipseConfigurator extends AbstractGenerator {
             attribute.setAttribute("name", "module");
             attribute.setAttribute("value", "true");
         }
-
-        // Remember what we already have due to the dependency on the
-        // project to avoid duplicate entries for libraries
-        providedByProject.addAll(project.resources(of(CodeContributionType)
-            .using(Supply, Expose)).toList());
     }
 
     /// Returns another project's Eclipse name for referencing it
@@ -559,7 +574,7 @@ public class EclipseConfigurator extends AbstractGenerator {
     }
 
     private void addCompilationResources(Document doc, Node classpath,
-            boolean useModules, Project project) {
+            boolean useModules, Project project, Set<Path> addedJarPaths) {
         // TODO Generalize. Currently we assume a Java compiler exists
         // and use it to obtain the output directory for all generators
         var javaCompiler = project.providers().select(Consume, Reveal, Supply)
@@ -599,6 +614,11 @@ public class EclipseConfigurator extends AbstractGenerator {
                 p -> javaCompiler.map(jc -> !p.equals(jc)).orElse(true))
                 .resources(
                     of(LibraryJarFileType).using(Consume, Reveal, Expose))
+                // Suppress jars that are already on the classpath,
+                // e.g. because the parent project contributes them
+                // as well, or because another test project has added
+                // them already.
+                .filter(jf -> addedJarPaths.add(jf.path()))
                 .forEach(jf -> {
                     addJarFileEntry(doc, classpath, useModules, jf, false,
                         true);
